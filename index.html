@@ -1,0 +1,238 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Container Load Distribution</title>
+<style>
+  :root{--bg:#f4f6fa;--card:#fff;--ink:#1c2433;--mute:#6b7689;--line:#dde3ee;--accent:#1f5eff;--ok:#16a34a;--bad:#dc2626}
+  *{box-sizing:border-box}
+  body{margin:0;font-family:Segoe UI,Roboto,Arial,sans-serif;background:var(--bg);color:var(--ink);padding:24px}
+  .wrap{max-width:1150px;margin:auto}
+  h1{margin:0 0 4px;font-size:24px}
+  .sub{color:var(--mute);margin-bottom:20px;font-size:14px}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:18px;margin-bottom:18px;box-shadow:0 1px 3px rgba(0,0,0,.04)}
+  .card h2{margin:0 0 12px;font-size:16px}
+  .grid{display:grid;grid-template-columns:1fr 1fr;gap:18px}
+  @media(max-width:900px){.grid{grid-template-columns:1fr}}
+  table{width:100%;border-collapse:collapse;font-size:14px}
+  th,td{padding:7px 8px;border-bottom:1px solid var(--line);text-align:left}
+  th{background:#eef2fa;font-size:12px;text-transform:uppercase;letter-spacing:.04em;color:var(--mute)}
+  td.num,th.num{text-align:right}
+  input{width:100%;padding:6px 8px;border:1px solid var(--line);border-radius:6px;font-size:14px;font-family:inherit}
+  input:focus{outline:2px solid #bcd0ff;border-color:var(--accent)}
+  input.num{text-align:right}
+  button{cursor:pointer;border:0;border-radius:8px;padding:9px 16px;font-size:14px;font-weight:600}
+  .primary{background:var(--accent);color:#fff;font-size:15px;padding:12px 28px}
+  .ghost{background:#eef2fa;color:var(--ink)}
+  .del{background:none;color:var(--bad);font-size:18px;padding:2px 8px}
+  .actions{display:flex;gap:10px;flex-wrap:wrap;margin-top:12px;align-items:center}
+  .msg{padding:10px 14px;border-radius:8px;margin-top:12px;font-size:14px}
+  .msg.err{background:#fee2e2;color:#991b1b}.msg.ok{background:#dcfce7;color:#166534}
+  .ctn{margin-bottom:22px;border:1px solid var(--line);border-radius:10px;overflow:hidden}
+  .ctn-h{display:flex;justify-content:space-between;align-items:center;background:#1c2a4a;color:#fff;padding:10px 14px;flex-wrap:wrap;gap:6px}
+  .ctn-h b{font-size:16px}
+  .bar{height:8px;background:#e5e9f2}.bar i{display:block;height:100%;background:var(--ok)}
+  .ctn tfoot td{font-weight:700;background:#f7f9fd}
+  .summary td,.summary th{font-size:13px}
+  #print-title{display:none}
+  @media print{
+    body{background:#fff;padding:0}.card.input,.actions,.noprint{display:none!important}
+    #print-title{display:block;margin-bottom:10px}
+    .ctn{break-inside:avoid}
+    *{-webkit-print-color-adjust:exact;print-color-adjust:exact}
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Container Load Distribution</h1>
+  <div class="sub">Enter containers and items, then click Distribute. Items may be split across containers; every unit is placed in exactly one container.</div>
+
+  <div class="grid card input" style="padding:0;border:0;background:none;box-shadow:none">
+    <div class="card">
+      <h2>Containers</h2>
+      <table>
+        <thead><tr><th>Container Code</th><th class="num">Net Capacity (Kg)</th><th></th></tr></thead>
+        <tbody id="cBody"></tbody>
+      </table>
+      <div class="actions"><button class="ghost" onclick="addContainer()">+ Add Container</button></div>
+    </div>
+    <div class="card">
+      <h2>Items</h2>
+      <table>
+        <thead><tr><th>Description</th><th>HSN</th><th class="num">Qty</th><th class="num">Unit Wt (Kg)</th><th></th></tr></thead>
+        <tbody id="iBody"></tbody>
+      </table>
+      <div class="actions"><button class="ghost" onclick="addItem()">+ Add Item</button></div>
+    </div>
+  </div>
+
+  <div class="card input">
+    <div class="actions" style="margin:0">
+      <button class="primary" onclick="distribute()">Distribute</button>
+      <button class="ghost" onclick="resetDefaults()">Load Sample Data</button>
+      <button class="ghost" onclick="clearAll()">Clear All</button>
+      <label style="font-size:14px;color:var(--mute)" title="Unit weights are rounded, so exact-to-the-gram loads are not possible. Loads may exceed capacity by at most this amount.">Rounding tolerance (Kg) <input id="tol" type="number" min="0" step="any" value="0.001" style="width:90px"></label>
+      <span id="totals" style="color:var(--mute);font-size:14px"></span>
+    </div>
+    <div id="msg"></div>
+  </div>
+
+  <div id="result"></div>
+</div>
+
+<script>
+const sampleItems=[
+ ["Inverter Stand Assembly","73089090",36,125.5036],
+ ["Column & Profiles","84831099",5929,11.2474],
+ ["Torque Tube Assembly","84834000",877,68.3270],
+ ["Actuator Assembly","85371090",423,14.0],
+ ["Tracker Controller Electronics Part","84839000",172,8.5],
+ ["Poly Head Roller Assembly","84831099",1129,2.80],
+ ["Drive Tube Assembly","73089090",645,13.728]
+];
+const sampleCont=[["TCKU6040378",22645.888],["EGSU9225030",19240.888],["TGBU4441490",22623.509],["TCNU1561125",18858.146],["EITU1674747",24872.593],["DRYU9843143",18710.720],["OCGU8029580",23574.759]];
+
+const $=id=>document.getElementById(id);
+const f=(n,d=3)=>Number(n).toLocaleString('en-IN',{minimumFractionDigits:d,maximumFractionDigits:d});
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+
+function addContainer(code="",cap=""){
+  const tr=document.createElement('tr');
+  tr.innerHTML=`<td><input value="${esc(code)}" placeholder="e.g. MSKU1234567"></td>
+  <td><input class="num" type="number" min="0" step="any" value="${cap}" placeholder="Kg"></td>
+  <td><button class="del" onclick="this.closest('tr').remove();upd()">×</button></td>`;
+  tr.addEventListener('input',upd);$('cBody').appendChild(tr);upd();
+}
+function addItem(d="",h="",q="",w=""){
+  const tr=document.createElement('tr');
+  tr.innerHTML=`<td><input value="${esc(d)}" placeholder="Description"></td>
+  <td><input value="${esc(h)}" placeholder="HSN"></td>
+  <td><input class="num" type="number" min="0" step="1" value="${q}"></td>
+  <td><input class="num" type="number" min="0" step="any" value="${w}"></td>
+  <td><button class="del" onclick="this.closest('tr').remove();upd()">×</button></td>`;
+  tr.addEventListener('input',upd);$('iBody').appendChild(tr);upd();
+}
+function readContainers(){
+  return [...$('cBody').rows].map(r=>{const i=r.querySelectorAll('input');return{code:i[0].value.trim(),cap:parseFloat(i[1].value)||0}}).filter(c=>c.code||c.cap);
+}
+function readItems(){
+  return [...$('iBody').rows].map(r=>{const i=r.querySelectorAll('input');return{desc:i[0].value.trim(),hsn:i[1].value.trim(),qty:Math.floor(parseFloat(i[2].value)||0),uw:parseFloat(i[3].value)||0}}).filter(x=>x.desc||x.qty);
+}
+function upd(){
+  const c=readContainers(),it=readItems();
+  const cap=c.reduce((a,b)=>a+b.cap,0),w=it.reduce((a,b)=>a+b.qty*b.uw,0);
+  $('totals').textContent=`Total capacity: ${f(cap)} Kg  |  Total cargo: ${f(w)} Kg`;
+}
+function resetDefaults(){$('cBody').innerHTML='';$('iBody').innerHTML='';sampleCont.forEach(c=>addContainer(...c));sampleItems.forEach(i=>addItem(...i));$('result').innerHTML='';$('msg').innerHTML='';}
+function clearAll(){$('cBody').innerHTML='';$('iBody').innerHTML='';$('result').innerHTML='';$('msg').innerHTML='';addContainer();addItem();}
+
+
+// Deterministic: container-by-container bounded subset-sum DP (0.0001 Kg resolution), fixed retry sequence.
+function solveOnce(caps, qty, uw, tolKg, attempt){
+  const S=10000,m=caps.length,n=qty.length;
+  const W=uw.map(w=>Math.round(w*S)),C=caps.map(c=>Math.round(c*S)),T=Math.round(tolKg*S);
+  const x=Array.from({length:n},()=>new Array(m).fill(0));
+  const rem=qty.slice();
+  const reserves=[100,150,250,60,400,800].map(k=>k*S);
+  let seed=attempt*7919+13;const rnd=()=>{seed=(seed*1664525+1013904223)>>>0;return seed/4294967296;};
+  for(let j=0;j<m-1;j++){
+    let remW=0;for(let i=0;i<n;i++)remW+=rem[i]*W[i];
+    let capAfter=0;for(let k=j+1;k<m;k++)capAfter+=C[k]+T;
+    const lo=remW-capAfter;            // load must be >= lo so the rest still fits
+    const hi=C[j]+T;                   // load must be <= hi
+    let remCap=0;for(let k=j;k<m;k++)remCap+=C[k];
+    let done=false;
+    for(const Rt of reserves){
+      const base=new Array(n).fill(0),extra=new Array(n).fill(0);let bl=0;
+      for(let i=0;i<n;i++){
+        const ideal=rem[i]*C[j]/remCap+(attempt?(rnd()-0.5)*(Rt/W[i])*0.5:0);
+        const k=Math.ceil((Rt/n)/W[i]);
+        base[i]=Math.max(0,Math.min(rem[i],Math.floor(ideal)-k));
+        extra[i]=Math.min(rem[i]-base[i],2*k+1);
+        bl+=base[i]*W[i];
+      }
+      const R=hi-bl; if(R<0)continue;
+      const first=new Int8Array(R+1).fill(-1),cnt=new Int32Array(R+1);first[0]=-2;
+      for(let i=0;i<n;i++){
+        const w=W[i],mx=extra[i];if(mx<=0||w>R)continue;
+        for(let v=w;v<=R;v++){
+          if(first[v]===-1&&first[v-w]!==-1){
+            const u=first[v-w]===i?cnt[v-w]:0;
+            if(u<mx){first[v]=i;cnt[v]=u+1;}
+          }
+        }
+      }
+      let v=R,low=Math.max(0,lo-bl);
+      while(v>=low&&first[v]===-1)v--;
+      if(v<low)continue;
+      for(let i=0;i<n;i++)x[i][j]=base[i];
+      while(v>0){const i=first[v];x[i][j]++;v-=W[i];}
+      for(let i=0;i<n;i++)rem[i]-=x[i][j];
+      done=true;break;
+    }
+    if(!done)return {ok:false,x,reason:'container '+(j+1)};
+  }
+  let last=0;for(let i=0;i<n;i++){x[i][m-1]=rem[i];last+=rem[i]*W[i];}
+  const ok=last<=C[m-1]+T;
+  return {ok,x,reason:ok?'':'last container over by '+((last-C[m-1]-T)/S)};
+}
+function solveDP(caps,qty,uw,tolKg,timeMs){
+  const t0=Date.now();let r;
+  for(let a=0;a<40&&(a===0||Date.now()-t0<timeMs);a++){r=solveOnce(caps,qty,uw,tolKg,a);if(r.ok)return r;}
+  return r;}
+
+function distribute(){
+  const msg=$('msg'),out=$('result');out.innerHTML='';
+  const conts=readContainers().map((c,i)=>({...c,code:c.code||`Container ${i+1}`,lines:[]}));
+  const items=readItems().map((x,i)=>({...x,idx:i+1}));
+  const tol=Math.max(0,parseFloat($('tol').value)||0);
+  if(!conts.length||!items.length){msg.innerHTML='<div class="msg err">Add at least one container and one item.</div>';return}
+  if(items.some(x=>x.uw<=0)){msg.innerHTML='<div class="msg err">Every item needs a unit weight greater than 0.</div>';return}
+  const totalW=items.reduce((a,b)=>a+b.qty*b.uw,0),totalC=conts.reduce((a,b)=>a+b.cap,0);
+  const wi=items.reduce((a,b)=>a+b.qty*Math.round(b.uw*1e4),0),ci=conts.reduce((a,b)=>a+Math.round(b.cap*1e4),0),ti=Math.round(tol*1e4)*conts.length;
+  if(wi>ci+ti){msg.innerHTML=`<div class="msg err">Total cargo (${f(totalW)} Kg) exceeds total container capacity (${f(totalC)} Kg) by ${f((wi-ci)/1e4,4)} Kg even after allowing the rounding tolerance. Increase the tolerance (at least ${f(Math.ceil((wi-ci)/conts.length)/1e4,4)} Kg) or add capacity.</div>`;return}
+  msg.innerHTML='<div class="msg ok">Calculating distribution… (can take a few seconds when containers are almost exactly full)</div>';
+  setTimeout(()=>{
+    const r=solveDP(conts.map(c=>c.cap),items.map(i=>i.qty),items.map(i=>i.uw),tol,15000);
+    if(!r.ok){
+      msg.innerHTML=`<div class="msg err">No exact distribution found within a tolerance of ${f(tol)} Kg. The load is almost exactly equal to total capacity. Try a slightly larger rounding tolerance (e.g. 0.002 or 0.005 Kg).</div>`;
+      return;
+    }
+    items.forEach((it,i)=>conts.forEach((c,j)=>{const q=r.x[i][j];if(q>0)c.lines.push({it,q,w:q*it.uw})}));
+    conts.forEach(c=>{c.load=c.lines.reduce((a,b)=>a+b.w,0)});
+    const maxOver=Math.max(0,...conts.map(c=>c.load-c.cap));
+    msg.innerHTML=`<div class="msg ok">All items distributed. Every unit is placed in exactly one container.${maxOver>1e-9?` Largest rounding excess over any container capacity: ${f(maxOver)} Kg.`:''}</div>`;
+    render(conts,items,totalW,out);
+    out.scrollIntoView({behavior:'smooth'});
+  },30);
+}
+
+function render(conts,items,totalW,out){
+  let html=`<div class="card"><div id="print-title"><h2>Container Load Distribution</h2></div>
+  <div class="actions noprint" style="margin:0 0 14px;justify-content:space-between"><h2 style="margin:0">Distribution List</h2><button class="ghost" onclick="window.print()">Print / Save PDF</button></div>`;
+  const used=conts.filter(c=>c.lines.length);
+  used.forEach((c,n)=>{
+    const load=c.load,pct=c.cap?load/c.cap*100:0,units=c.lines.reduce((a,b)=>a+b.q,0);
+    html+=`<div class="ctn"><div class="ctn-h"><b>${n+1}. ${esc(c.code)}</b><span>Net Wt ${f(c.cap)} Kg &nbsp;|&nbsp; Loaded ${f(load)} Kg &nbsp;|&nbsp; ${f(pct,2)}%</span></div>
+    <div class="bar"><i style="width:${Math.min(100,pct)}%"></i></div>
+    <table><thead><tr><th>Sr.</th><th>Description of Goods</th><th>HSN</th><th class="num">Quantity</th><th class="num">Unit Wt (Kg)</th><th class="num">Total Wt (Kg)</th></tr></thead><tbody>`;
+    c.lines.sort((a,b)=>a.it.idx-b.it.idx).forEach((l,i)=>{
+      html+=`<tr><td>${i+1}</td><td>${esc(l.it.desc)}</td><td>${esc(l.it.hsn)}</td><td class="num">${f(l.q,0)}${l.q<l.it.qty?` <small style="color:var(--mute)">of ${f(l.it.qty,0)}</small>`:''}</td><td class="num">${f(l.it.uw,4)}</td><td class="num">${f(l.w)}</td></tr>`;
+    });
+    html+=`</tbody><tfoot><tr><td colspan="3">Container Total</td><td class="num">${f(units,0)}</td><td></td><td class="num">${f(load)}</td></tr></tfoot></table></div>`;
+  });
+  html+=`<h2 style="margin-top:24px">Item Summary</h2><table class="summary"><thead><tr><th>Sr.</th><th>Description</th><th>HSN</th><th class="num">Total Qty</th><th class="num">Total Wt (Kg)</th><th>Placed In</th></tr></thead><tbody>`;
+  items.forEach(it=>{
+    const where=[];
+    used.forEach(c=>c.lines.filter(l=>l.it===it).forEach(l=>where.push(`${esc(c.code)} (${f(l.q,0)})`)));
+    html+=`<tr><td>${it.idx}</td><td>${esc(it.desc)}</td><td>${esc(it.hsn)}</td><td class="num">${f(it.qty,0)}</td><td class="num">${f(it.qty*it.uw)}</td><td>${where.join(', ')||'—'}</td></tr>`;
+  });
+  html+=`</tbody><tfoot><tr><td colspan="4"><b>Grand Total</b></td><td class="num"><b>${f(totalW)}</b></td><td></td></tr></tfoot></table></div>`;
+  out.innerHTML=html;
+}
+resetDefaults();
+</script>
+</body>
+</html>
